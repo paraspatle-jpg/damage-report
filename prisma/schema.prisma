@@ -101,6 +101,8 @@ model Transaction {
   myShare     Float?
   splitWith   String?
   settledAt   DateTime?
+  /// Where an automated entry came from, e.g. "tg:<update_id>:<n>" for the Telegram bot (dedupes webhook retries)
+  externalId  String?
   createdAt   DateTime  @default(now())
 
   @@index([occurredAt])

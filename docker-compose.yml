@@ -20,6 +20,10 @@ services:
       - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.0-flash}
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
       - TELEGRAM_ALLOWED_CHAT_ID=${TELEGRAM_ALLOWED_CHAT_ID}
+      # claude-bridge: the Telegram bot's agent (falls back to Gemini when unset or down)
+      - CLAUDE_BRIDGE_URL=${CLAUDE_BRIDGE_URL:-}
+      - CLAUDE_BRIDGE_KEY=${CLAUDE_BRIDGE_KEY:-}
+      - CLAUDE_BRIDGE_MODEL=${CLAUDE_BRIDGE_MODEL:-sonnet}
       - SEED_USER_EMAIL=${SEED_USER_EMAIL:-}
       - SEED_USER_PASSWORD=${SEED_USER_PASSWORD:-}
     expose:

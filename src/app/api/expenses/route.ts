@@ -15,6 +15,47 @@ const createSchema = z.object({
   splitWith: z.string().trim().optional().transform((v) => (v ? v : undefined)),
 });
 
+const listSchema = z.object({
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  category: z.string().trim().min(1).optional(),
+  type: z.enum(["EXPENSE", "CREDIT", "TRANSFER"]).optional(),
+  unsettled: z.enum(["true", "false"]).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+/** List transactions, newest first. Dates are inclusive YYYY-MM-DD. */
+export const GET = withAuth(async (req) => {
+  const params = Object.fromEntries(new URL(req.url).searchParams);
+  const parsed = listSchema.safeParse(params);
+  if (!parsed.success) return NextResponse.json({ error: parsed.error.flatten() }, { status: 400 });
+  const { from, to, category, type, unsettled, limit } = parsed.data;
+
+  const occurredAt: { gte?: Date; lt?: Date } = {};
+  if (from) occurredAt.gte = new Date(`${from}T00:00:00`);
+  if (to) {
+    const end = new Date(`${to}T00:00:00`);
+    end.setDate(end.getDate() + 1);
+    occurredAt.lt = end;
+  }
+
+  const txns = await prisma.transaction.findMany({
+    where: {
+      ...(from || to ? { occurredAt } : {}),
+      ...(type ? { type } : {}),
+      ...(category ? { category: { name: { equals: category, mode: "insensitive" } } } : {}),
+      // Mongo: never-written optional fields are *missing*, not null - match both.
+      ...(unsettled === "true"
+        ? { myShare: { isSet: true }, OR: [{ settledAt: null }, { settledAt: { isSet: false } }] }
+        : {}),
+    },
+    include: { category: { select: { name: true, type: true } } },
+    orderBy: { occurredAt: "desc" },
+    take: limit,
+  });
+  return NextResponse.json({ txns });
+});
+
 export const POST = withAuth(async (req) => {
   const body = await req.json();
   const parsed = createSchema.safeParse(body);

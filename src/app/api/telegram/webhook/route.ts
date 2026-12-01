@@ -3,6 +3,8 @@ import { prisma } from "@/lib/db";
 import { parseExpenseMessage } from "@/lib/telegram/parser";
 import { sendTelegramMessage } from "@/lib/telegram/reply";
 import { verifyApiKey } from "@/lib/auth/api-key";
+import { runAgent } from "@/lib/telegram/agent";
+import { BridgeError, bridgeConfigured } from "@/lib/ai/claude-bridge";
 
 export const dynamic = "force-dynamic";
 
@@ -17,13 +19,17 @@ function inr(v: number): string {
 }
 
 const HELP = [
-  "InvestOS expense bot",
+  "Damage Report 💸",
   "",
-  "Log transactions in plain English:",
-  '  • "450 swiggy dinner"',
-  '  • "dinner with rohan priya 2000 my share 500"',
+  "Just tell me what you spent, like you'd text a friend:",
+  '  • "zepto 340, auto 80, chai 20"',
+  '  • "dinner with rohan and priya 2000, my share 500"',
   '  • "salary 120000"',
   '  • "netflix 499 monthly"',
+  "",
+  "Fix things the same way:",
+  '  • "actually it was 500"  •  "that was drinks, not groceries"',
+  '  • "delete the auto one"  •  "rohan paid me back"',
   "",
   'Reply "undo" within 5 min to remove the last entry.',
 ].join("\n");
@@ -75,6 +81,27 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true });
   }
 
+  if (bridgeConfigured()) {
+    try {
+      const reply = await runAgent(Number(update.update_id), trimmed);
+      if (reply) await sendTelegramMessage(chatId, reply);
+      return NextResponse.json({ ok: true });
+    } catch (e) {
+      // Bridge down, login expired, rate limited...: fall back to the one-shot Gemini parser.
+      if (!(e instanceof BridgeError)) {
+        console.error("telegram agent error", e);
+        await sendTelegramMessage(chatId, "Something broke while logging that. Try again?");
+        return NextResponse.json({ ok: true });
+      }
+      console.warn("claude bridge unavailable, using legacy parser:", e.status, e.message);
+    }
+  }
+
+  return legacyParseAndLog(chatId, trimmed);
+}
+
+/** The original one-shot Gemini parser: one transaction per message, no corrections. */
+async function legacyParseAndLog(chatId: number, trimmed: string) {
   try {
     const categories = await prisma.category.findMany();
     const parsed = await parseExpenseMessage(

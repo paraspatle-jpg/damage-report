@@ -85,3 +85,44 @@ export async function getExpensesView() {
 
   return { categories, recent, summary, insights };
 }
+
+/** Summary for one calendar month ("YYYY-MM"). Same rules as the dashboard view. */
+export async function getMonthSummary(month: string): Promise<MonthSummary> {
+  const [y, m] = month.split("-").map(Number);
+  const start = new Date(y, m - 1, 1);
+  const end = new Date(y, m, 1);
+  const txns = await prisma.transaction.findMany({
+    include: { category: true },
+    where: { occurredAt: { gte: start, lt: end } },
+  });
+
+  const isSpend = (t: (typeof txns)[number]) => t.type === "EXPENSE" && t.category.type !== "INVESTMENT";
+  const share = (t: (typeof txns)[number]) => t.myShare ?? t.amount;
+
+  const income = txns.filter((t) => t.type === "CREDIT").reduce((a, t) => a + t.amount, 0);
+  const expenses = txns.filter(isSpend).reduce((a, t) => a + share(t), 0);
+  const investments = txns
+    .filter((t) => t.type === "EXPENSE" && t.category.type === "INVESTMENT")
+    .reduce((a, t) => a + share(t), 0);
+  const receivable = txns
+    .filter((t) => t.type === "EXPENSE" && !t.settledAt && t.myShare != null)
+    .reduce((a, t) => a + (t.amount - (t.myShare ?? 0)), 0);
+
+  const catTotals = new Map<string, number>();
+  for (const t of txns.filter(isSpend)) {
+    catTotals.set(t.category.name, (catTotals.get(t.category.name) ?? 0) + share(t));
+  }
+
+  return {
+    month: start.toLocaleString("en-IN", { month: "long", year: "numeric" }),
+    income,
+    expenses,
+    investments,
+    savingsRate: income > 0 ? (income - expenses) / income : 0,
+    receivable,
+    topCategories: [...catTotals.entries()]
+      .map(([name, total]) => ({ name, total }))
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 5),
+  };
+}
